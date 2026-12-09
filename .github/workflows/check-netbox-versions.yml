@@ -5,10 +5,6 @@ on:
     - cron: "0 6 * * *" # Runs daily at 06:00 UTC
   workflow_dispatch: # Allows manual trigger
 
-concurrency:
-  group: check-netbox-versions
-  cancel-in-progress: false
-
 jobs:
   check-netbox:
     runs-on: ubuntu-latest
@@ -17,31 +13,9 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
+            const MIN_BLOCKED_VERSION = "4.5.0";
             const REPO = "netboxcommunity/netbox";
             const issueLabel = "netbox-version-blocked";
-
-            // Read the Netbox version from the Dockerfile on the default branch.
-            const { data: repository } = await github.rest.repos.get({
-              owner: context.repo.owner,
-              repo: context.repo.repo
-            });
-            const { data: dockerfileResponse } = await github.rest.repos.getContent({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              path: "Dockerfile",
-              ref: repository.default_branch
-            });
-            if (Array.isArray(dockerfileResponse) || dockerfileResponse.type !== "file") {
-              throw new Error("Could not read Dockerfile from the default branch.");
-            }
-
-            const dockerfile = Buffer.from(dockerfileResponse.content, "base64").toString("utf8").replace(/\r\n?/g, "\n");
-            const imageMatch = dockerfile.match(/^\s*FROM\s+(?:--[^\s]+\s+)*netboxcommunity\/netbox:v(\d+\.\d+\.\d+)(?:@[^\s#]+)?(?:[ \t]+AS[ \t]+\S+)?[ \t]*(?:#.*)?$/im);
-            if (!imageMatch) {
-              throw new Error("Could not determine Netbox version from Dockerfile.");
-            }
-            const [, major, minor] = imageMatch[1].match(/^(\d+)\.(\d+)\.\d+$/);
-            const MIN_BLOCKED_VERSION = `${major}.${Number(minor) + 1}.0`;
 
             function compareVersions(a, b) {
               const [ma, mi, pa] = a.split('.').map(Number);
@@ -51,102 +25,62 @@ jobs:
               return pa - pb;
             }
 
-            // Get all docker tags from Docker Hub.
-            const tags = [];
-            let nextPage = `https://hub.docker.com/v2/repositories/${REPO}/tags?page_size=100`;
-            while (nextPage) {
-              const response = await fetch(nextPage);
-              if (!response.ok) {
-                throw new Error(`Docker Hub tag request failed: ${response.status} ${response.statusText}`);
-              }
-              const data = await response.json();
-              tags.push(...data.results.map(tag => tag.name));
-              nextPage = data.next;
-            }
-            const stableTags = tags
+            // Get docker tags from Docker Hub
+            const res = await fetch(`https://hub.docker.com/v2/repositories/${REPO}/tags?page_size=100`);
+            const data = await res.json();
+            const tags = data.results
+              .map(t => t.name)
               .filter(name => /^v\d+\.\d+\.\d+$/.test(name))
               .map(name => name.slice(1)); // remove leading "v"
 
-            const blocked = stableTags.filter(tag => compareVersions(tag, MIN_BLOCKED_VERSION) >= 0);
+            const blocked = tags.filter(tag => compareVersions(tag, MIN_BLOCKED_VERSION) >= 0);
             const highestTag = [...blocked].sort((a, b) => compareVersions(b, a)).shift();
 
-            const { repo, owner } = context.repo;
-
-            // Create label if missing.
-            try {
-              await github.rest.issues.getLabel({ owner, repo, name: issueLabel });
-            } catch (error) {
-              if (error.status !== 404) {
-                throw error;
-              }
-              await github.rest.issues.createLabel({
-                owner,
-                repo,
-                name: issueLabel,
-                color: "d73a4a",
-                description: "Blocked Docker versions of NetBox"
-              });
+            if (blocked.length === 0) {
+              console.log("No blocked versions found.");
+              return;
             }
 
-            const existingIssues = await github.paginate(github.rest.issues.listForRepo, {
+            const { repo, owner } = context.repo;
+            const title = `🚫 Blocked Netbox version(s) detected: ${blocked.join(', ')}`;
+            const body = [
+              `The following Netbox Docker image tags have been found and are blocked (>= ${MIN_BLOCKED_VERSION}):`,
+              ``,
+              ...blocked.map(tag => `- \`v${tag}\``),
+              ``,
+              `Please review whether this block should be lifted or if manual updates are required.`,
+              ``,
+              `You can check the digest for tag v${highestTag} by running the following command: \`curl -s https://hub.docker.com/v2/repositories/${REPO}/tags/v${highestTag}/ | jq -r .images[0].digest\``,
+            ].join('\n');
+
+            // Check if an issue already exists
+            const existingIssues = await github.rest.issues.listForRepo({
               owner,
               repo,
               state: "open",
               labels: issueLabel
             });
-            const openAlerts = existingIssues.filter(issue => !issue.pull_request);
 
-            if (blocked.length === 0) {
-              console.log("No blocked versions found.");
-              for (const issue of openAlerts) {
-                await github.rest.issues.update({
-                  owner,
-                  repo,
-                  issue_number: issue.number,
-                  state: "closed",
-                  state_reason: "completed"
-                });
-                console.log("Closed obsolete blocked-version issue #" + issue.number + ".");
-              }
+            const alreadyExists = existingIssues.data.some(issue => issue.title === title);
+            if (alreadyExists) {
+              console.log("Blocked version issue already exists. Skipping creation.");
               return;
             }
 
-            // Keep one stable issue and refresh it as the blocked tag set changes.
-            const title = "🚫 Blocked NetBox versions detected";
-            const body = [
-              "The following NetBox Docker image tags have been found and are blocked (>= " + MIN_BLOCKED_VERSION + "). The current Dockerfile version is v" + imageMatch[1] + ":",
-              "",
-              ...blocked.map(tag => "- `v" + tag + "`"),
-              "",
-              "Please review whether this block should be lifted or if manual updates are required.",
-              "",
-              "You can check the digest for tag v" + highestTag + " by running the following command: `curl -s https://hub.docker.com/v2/repositories/" + REPO + "/tags/v" + highestTag + "/ | jq -r .images[0].digest`"
-            ].join("\n");
-
-            if (openAlerts.length > 0) {
-              const [issueToUpdate, ...duplicates] = openAlerts;
-              await github.rest.issues.update({
+            // Create label if missing
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: issueLabel });
+            } catch {
+              await github.rest.issues.createLabel({
                 owner,
                 repo,
-                issue_number: issueToUpdate.number,
-                title,
-                body
+                name: issueLabel,
+                color: "d73a4a",
+                description: "Blocked Docker versions of Netbox"
               });
-              console.log("Updated blocked-version issue #" + issueToUpdate.number + ".");
-
-              for (const duplicate of duplicates) {
-                await github.rest.issues.update({
-                  owner,
-                  repo,
-                  issue_number: duplicate.number,
-                  state: "closed",
-                  state_reason: "duplicate"
-                });
-                console.log("Closed duplicate blocked-version issue #" + duplicate.number + ".");
-              }
-              return;
             }
 
+            // Create the issue
             await github.rest.issues.create({
               owner,
               repo,
