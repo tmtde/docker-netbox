@@ -148,6 +148,7 @@ jobs:
       - name: Download netbox-docker test scripts
         run: |
           git clone https://github.com/netbox-community/netbox-docker.git /tmp/netbox-docker
+          git -C /tmp/netbox-docker checkout 718ee03291b14474c6d18a7efdc9d19a880e4b77
       - name: Test the Docker image for static files
         run: |
           CONTAINER_OUTPUT="$(docker run --rm -t localhost:5000/foobar/${{ env.IMAGE_NAME }} ls -1 /opt/netbox/netbox/static/netbox_floorplan/ | wc -l)"
