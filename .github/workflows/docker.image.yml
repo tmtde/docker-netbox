@@ -131,6 +131,8 @@ jobs:
         ports:
           - 5000:5000
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
       - name: Download artifact
         uses: actions/download-artifact@v8
         with:
@@ -153,9 +155,47 @@ jobs:
           CONTAINER_OUTPUT="$(docker run --rm -t localhost:5000/foobar/${{ env.IMAGE_NAME }} ls -1 /opt/netbox/netbox/static/netbox_floorplan/ | wc -l)"
           echo "${CONTAINER_OUTPUT}"
           if ! [ "${CONTAINER_OUTPUT}" -gt 0 ]; then exit 1; fi
+      - name: Prepare Docker diagnostics
+        run: |
+          mkdir -p /tmp/diagnostic-bin
+          REAL_DOCKER="$(command -v docker)"
+          {
+            echo "REAL_DOCKER_PATH=$REAL_DOCKER"
+            echo "DOCKER_DIAGNOSTICS_SCRIPT=$GITHUB_WORKSPACE/.github/scripts/docker-diagnostics.sh"
+            echo "DOCKER_DIAGNOSTICS_MARKER=/tmp/netbox-diagnostics-collected"
+          } >> "$GITHUB_ENV"
+          cat > /tmp/diagnostic-bin/docker <<'SH'
+          #!/usr/bin/env bash
+          REAL_DOCKER="${REAL_DOCKER_PATH:-/usr/bin/docker}"
+
+          if [[ "$1" == "compose" ]]; then
+            "$REAL_DOCKER" "$@"
+            status=$?
+
+            if [[ "$status" -ne 0 ]]; then
+              echo "⚠️ docker compose command failed; collecting diagnostics before upstream cleanup"
+              bash "$DOCKER_DIAGNOSTICS_SCRIPT" || true
+            fi
+
+            exit "$status"
+          fi
+
+          exec "$REAL_DOCKER" "$@"
+          SH
+          chmod +x /tmp/diagnostic-bin/docker
+          echo "/tmp/diagnostic-bin" >> "$GITHUB_PATH"
       - name: Test the Docker image
         id: test-image
         run: cd /tmp/netbox-docker && IMAGE="localhost:5000/foobar/${{ env.IMAGE_NAME }}" ./test.sh
+      - name: Collect Docker diagnostics after test failure
+        if: failure()
+        run: |
+          if [[ ! -f "$DOCKER_DIAGNOSTICS_MARKER" ]]; then
+            echo "⚠️ Test step failed without earlier Docker Compose diagnostics; collecting fallback diagnostics"
+            bash "$DOCKER_DIAGNOSTICS_SCRIPT"
+          else
+            echo "Docker diagnostics were already collected at the failing Docker Compose command"
+          fi
   dockle:
     name: Run Dockle tests
     needs:
