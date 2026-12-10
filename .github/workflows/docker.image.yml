@@ -147,7 +147,12 @@ jobs:
       # See https://github.com/netbox-community/netbox-docker/blob/0c99ff8b5663db3e0db5a45660cebda9f917508b/.github/workflows/release.yml#L47
       - name: Download netbox-docker test scripts
         run: |
+          # Pin the upstream test harness: 5.1.1+ changes the NetBox healthcheck to
+          # /opt/netbox/health.sh, which is not included in our custom image.
+          # Remove this pin only after our image provides that script, or the
+          # harness no longer requires it, and the complete integration test passes.
           git clone https://github.com/netbox-community/netbox-docker.git /tmp/netbox-docker
+          git -C /tmp/netbox-docker checkout --detach c7092cd0a729ebfbd1c6bce59e09df4953face24
       - name: Test the Docker image for static files
         run: |
           CONTAINER_OUTPUT="$(docker run --rm -t localhost:5000/foobar/${{ env.IMAGE_NAME }} ls -1 /opt/netbox/netbox/static/netbox_floorplan/ | wc -l)"
