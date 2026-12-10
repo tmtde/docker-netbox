@@ -8,12 +8,17 @@ FROM netboxcommunity/netbox:v4.6.10@sha256:91b823a05cb51004f07acc2228ccc2993f38b
 
 COPY ./plugin_requirements.txt /opt/netbox/
 
+# netbox-docker 5.1.1 introduced this script for its integration-test healthcheck
+# and supports NetBox 4.7. Pin the exact upstream commit so the script does not
+# silently change when the upstream branch or tag is updated.
+ADD --chmod=755 https://raw.githubusercontent.com/netbox-community/netbox-docker/7689fec7a70717f7e72feecb383e7a3f55538b5f/docker/health.sh /opt/netbox/health.sh
+
 # Update base image
 RUN apt-get -q update; apt-get -qy upgrade && \
   # Install needed packages
   apt-get install \
       --yes -qq --no-install-recommends \
-      git=* && \
+      curl=* git=* && \
   # Cleanup
   rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* && \
   # Install plugins
