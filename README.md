@@ -30,11 +30,16 @@ The following plugins have been added to this custom NetBox image:
 8. **[Netbox OTP Plugin](https://github.com/k1nky/netbox-otp-plugin)**
    Netbox plugin adds support for one-time password (OTP)
 
-9. **[Netbox Change2Log Plugin](https://github.com/tmtde/netbox-change2log)**
+9. **[NetBox Change2Log Plugin](https://github.com/tmtde/netbox-change2log)**
    Mirror NetBox change log to named logger
 
 10. **[NetBox Custom Objects](https://github.com/netboxlabs/netbox-custom-objects)**
     Allows administrators to define custom object types and fields in NetBox without developing a separate plugin.
+
+11. **[NetBox LibreNMS Plugin](https://github.com/bonzo81/netbox-librenms-plugin)**
+    Integrates NetBox with LibreNMS. It supports importing devices and synchronizing device fields, interfaces, cables, IP addresses, VLANs, locations, and hardware inventory.
+
+    Configure the LibreNMS server endpoint and API token through the plugin's `PLUGINS_CONFIG`. See the [plugin documentation](https://github.com/bonzo81/netbox-librenms-plugin#configuration) for the available settings. Database migrations and static-file collection are required when deploying or upgrading the plugin.
 
 ### Plugin Requirements
 
